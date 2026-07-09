@@ -1,0 +1,158 @@
+// Prisma-Schema für die Vereins-Rechnungsverwaltung
+// Enums werden bewusst als String-Felder abgebildet (SQLite hat keine
+// nativen Enums); die zulässigen Werte werden in src/lib/constants.ts
+// gepflegt und per Zod validiert.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  roles UserRoleAssignment[]
+
+  submittedInvoices Invoice[]            @relation("Submitter")
+  approvedInvoices  Invoice[]            @relation("Approver")
+  statusEvents      InvoiceStatusEvent[]
+}
+
+// Rolle eines Nutzers. Ein Nutzer kann mehrere Rollen haben
+// (z. B. gleichzeitig Freigeber und Kassier).
+model UserRoleAssignment {
+  id     String @id @default(cuid())
+  userId String
+  role   String // EINREICHER | FREIGEBER | KASSIER | ADMIN
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, role])
+}
+
+model Project {
+  id          String   @id @default(cuid())
+  name        String
+  type        String // ALLGEMEIN | PROJEKT
+  active      Boolean  @default(true)
+  description String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  invoices Invoice[]
+  splits   InvoiceSplit[]
+
+  @@index([type, active])
+}
+
+model CostCenter {
+  id          String   @id @default(cuid())
+  name        String
+  scope       String // ALLGEMEIN | PROJEKTE | BEIDE
+  active      Boolean  @default(true)
+  description String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  splits InvoiceSplit[]
+
+  @@index([scope, active])
+}
+
+model Invoice {
+  id       String @id @default(cuid())
+  title    String
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id])
+
+  invoiceDate     DateTime
+  totalAmountCents Int
+  status          String // DRAFT | SUBMITTED | IN_REVIEW | APPROVED | REJECTED | PAID | ARCHIVED
+  paymentStatus   String  @default("OFFEN") // OFFEN | BEZAHLT
+
+  supplier      String?
+  invoiceNumber String?
+
+  submitterId String
+  submitter   User   @relation("Submitter", fields: [submitterId], references: [id])
+
+  approverId String?
+  approver   User?   @relation("Approver", fields: [approverId], references: [id])
+
+  payeeName String? // Kostenerstattung an
+
+  submitterNote   String?
+  reviewNote      String?
+  rejectionReason String?
+
+  submittedAt DateTime?
+  approvedAt  DateTime?
+  rejectedAt  DateTime?
+  paidAt      DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  splits       InvoiceSplit[]
+  documents    Document[]
+  statusEvents InvoiceStatusEvent[]
+
+  @@index([status])
+  @@index([projectId])
+}
+
+model InvoiceSplit {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  projectId   String
+  project     Project @relation(fields: [projectId], references: [id])
+  costCenterId String
+  costCenter  CostCenter @relation(fields: [costCenterId], references: [id])
+  amountCents Int
+  description String?
+  sortOrder   Int     @default(0)
+
+  @@index([invoiceId])
+}
+
+model Document {
+  id         String   @id @default(cuid())
+  invoiceId  String
+  invoice    Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  fileName   String
+  storedPath String
+  mimeType   String
+  sizeBytes  Int
+  uploadedAt DateTime @default(now())
+
+  @@index([invoiceId])
+}
+
+// Statushistorie / Audit-Log
+model InvoiceStatusEvent {
+  id         String   @id @default(cuid())
+  invoiceId  String
+  invoice    Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  fromStatus String?
+  toStatus   String
+  comment    String?
+  actorId    String
+  actor      User     @relation(fields: [actorId], references: [id])
+  createdAt  DateTime @default(now())
+
+  @@index([invoiceId])
+}
